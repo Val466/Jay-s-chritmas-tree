@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🎄 沉浸式粒子圣诞树手势交互系统</title>
+    
+    <style>
+        /* 全局重置与基本样式 */
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background-color: #00000a; /* 更深的暗蓝色背景，模拟夜空 */
+            font-family: 'Montserrat', sans-serif; /* 现代字体 */
+            color: #e0e0f0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+        canvas { 
+            display: block; 
+            position: absolute; 
+            top: 0;
+            left: 0;
+            z-index: 1; 
+        }
+        #webcam { 
+            position: absolute; 
+            width: 1px; 
+            height: 1px; 
+            opacity: 0; 
+            pointer-events: none;
+            z-index: -1;
+        }
+        
+        /* UI 面板高级排版 */
+        .lil-gui.root {
+            /* 定制 lil-gui 主题 */
+            --background-color: rgba(15, 15, 40, 0.9); /* 深色半透明 */
+            --text-color: #e0e0f0;
+            --title-background-color: linear-gradient(to right, #6a11cb, #2575fc); /* 渐变标题 */
+            --widget-background-color: rgba(50, 50, 80, 0.6);
+            --hover-color: rgba(80, 80, 120, 0.8);
+            --focus-color: #2575fc;
+            --active-color: #6a11cb;
+            --font-size: 13px;
+            --spacing: 8px;
+            
+            position: absolute;
+            top: 20px; 
+            right: 20px; 
+            border-radius: 10px;
+            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); 
+            z-index: 1000;
+        }
+        .lil-gui .controller, .lil-gui .title {
+            padding: 8px 12px;
+        }
+        .lil-gui .title {
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .lil-gui .controller button {
+            background-color: var(--widget-background-color);
+            color: var(--text-color);
+            border: 1px solid rgba(100, 100, 150, 0.4);
+            border-radius: 4px;
+            padding: 6px 10px;
+            cursor: pointer;
+            transition: background-color 0.2s, border-color 0.2s;
+        }
+        .lil-gui .controller button:hover {
+            background-color: var(--hover-color);
+            border-color: var(--focus-color);
+        }
+        /* 隐藏文件输入，通过 GUI 按钮触发 */
+        #photo-upload, #audio-upload {
+            display: none;
+        }
+
+        /* 字体导入 */
+        @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&display=swap');
+    </style>
+</head>
+<body>
+    <video id="webcam" autoplay playsinline></video>
+    
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lil-gui@0.19"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.js"></script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GUI } from 'lil-gui';
+        import { FilesetResolver, HandLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0';
+
+        // --- 全局配置与状态 ---
+        const CONFIG = {
+            mainParticleCount: 40000,
+            backgroundParticleCount: 1500,
+            autoRotationSpeed: 0.005,
+            handRotationFactor: 0.05,
+            particleSize: 0.08,
+            backgroundParticleSize: 0.05,
+            modelShape: 'christmasTree',
+            particleColor: '#00ff7f',
+            backgroundParticleColor: '#e0e0f0',
+            audioURL: '',
+            isAudioPlaying: false,
+            audioVolume: 0.5,
+            audioPlayPause: () => { toggleAudio() },
+            fullscreen: () => { enterFullscreen() },
+            uploadPhoto: () => { document.getElementById('photo-upload').click(); },
+            uploadAudio: () => { document.getElementById('audio-upload').click(); }
+        };
+
+        let scene, camera, renderer;
+        let mainParticles;
+        let backgroundParticles;
+        let mainGeometry, mainMaterial;
+        let bgGeometry, bgMaterial;
+
+        let videoElement, handLandmarker;
+        let lastVideoTime = -1;
+        let audioContext, audioBuffer, audioSource, audioGainNode;
+
+        let handDistance = 0; 
+        let handMovementX = 0; 
+        let handDetected = false;
+
+        // --- 3D 初始化函数 ---
+
+        function initThree() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x00000a, 0.03);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.z = 5;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            createMainParticles(CONFIG.modelShape);
+            createBackgroundParticles();
+
+            window.addEventListener('resize', onWindowResize);
+            animate();
+        }
+
+        // --- 粒子系统生成器 ---
+
+        function generateMainParticlePositions(shape) {
+            const positions = new Float32Array(CONFIG.mainParticleCount * 3);
+            const radius = 2;
+
+            for (let i = 0; i < CONFIG.mainParticleCount; i++) {
+                let x, y, z;
+
+                switch (shape) {
+                    case 'christmasTree':
+                        const h = Math.random() * radius * 4; 
+                        const r = radius * (1 - h / (radius * 4)) * (0.5 + Math.random() * 0.5); 
+                        const angle = Math.random() * Math.PI * 2 * 6; 
+                        
+                        x = r * Math.cos(angle);
+                        z = r * Math.sin(angle);
+                        y = h - radius * 2; 
+                        break;
+                    case 'sphere':
+                        const phi = Math.acos(1 - 2 * Math.random());
+                        const theta = 2 * Math.PI * Math.random();
+                        x = radius * Math.sin(phi) * Math.cos(theta);
+                        y = radius * Math.sin(phi) * Math.sin(theta);
+                        z = radius * Math.cos(phi);
+                        break;
+                    case 'heart':
+                        const t_heart = i / CONFIG.mainParticleCount * 2 * Math.PI;
+                        x = 16 * Math.pow(Math.sin(t_heart), 3) * 0.15;
+                        y = (13 * Math.cos(t_heart) - 5 * Math.cos(2 * t_heart) - 2 * Math.cos(3 * t_heart) - Math.cos(4 * t_heart)) * 0.15;
+                        z = (Math.random() - 0.5) * 0.5; 
+                        break;
+                    default: // Placeholder for other shapes
+                        x = (Math.random() - 0.5) * 5;
+                        y = (Math.random() - 0.5) * 5;
+                        z = (Math.random() - 0.5) * 5;
+                }
+
+                positions[i * 3 + 0] = x;
+                positions[i * 3 + 1] = y;
+                positions[i * 3 + 2] = z;
+            }
+            return positions;
+        }
+
+        function createMainParticles(shape) {
+            if (mainParticles) {
+                scene.remove(mainParticles);
+                mainParticles.geometry.dispose();
+                mainParticles.material.dispose();
+            }
+
+            const positions = generateMainParticlePositions(shape);
+            mainGeometry = new THREE.BufferGeometry();
+            mainGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+            mainMaterial = new THREE.PointsMaterial({
+                size: CONFIG.particleSize,
+                color: CONFIG.particleColor,
+                blending: THREE.AdditiveBlending,
+                transparent: true,
+                depthTest: false,
+                sizeAttenuation: true
+            });
+
+            mainParticles = new THREE.Points(mainGeometry, mainMaterial);
+            scene.add(mainParticles);
+        }
+
+        function createBackgroundParticles() {
+            if (backgroundParticles) {
+                scene.remove(backgroundParticles);
+                backgroundParticles.geometry.dispose();
+                backgroundParticles.material.dispose();
+            }
+
+            const positions = new Float32Array(CONFIG.backgroundParticleCount * 3);
+            const range = 50; 
+            for (let i = 0; i < CONFIG.backgroundParticleCount; i++) {
+                positions[i * 3 + 0] = (Math.random() - 0.5) * range;
+                positions[i * 3 + 1] = (Math.random() - 0.5) * range;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * range;
+            }
+
+            bgGeometry = new THREE.BufferGeometry();
+            bgGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+            bgMaterial = new THREE.PointsMaterial({
+                size: CONFIG.backgroundParticleSize,
+                color: CONFIG.backgroundParticleColor,
+                blending: THREE.AdditiveBlending,
+                transparent: true,
+                depthTest: false,
+                sizeAttenuation: true
+            });
+
+            backgroundParticles = new THREE.Points(bgGeometry, bgMaterial);
+            scene.add(backgroundParticles);
+        }
+        
+        // --- 动画与交互循环 ---
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (backgroundParticles) {
+                backgroundParticles.rotation.y += 0.0002;
+                backgroundParticles.rotation.x += 0.0001;
+            }
+
+            if (mainParticles) {
+                // 1. 手势控制缩放/扩散
+                const targetScale = 0.5 + handDistance * 1.5;
+                mainParticles.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.1);
+
+                // 2. 旋转控制
+                let rotationY = CONFIG.autoRotationSpeed;
+
+                if (handDetected) {
+                    const slowFactor = 1.0 - handDistance; 
+                    rotationY *= slowFactor * 0.1; 
+
+                    rotationY += handMovementX * CONFIG.handRotationFactor;
+                }
+
+                mainParticles.rotation.y += rotationY;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // --- MediaPipe 手势识别 ---
+
+        async function initMediaPipe() {
+            const vision = await FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/wasm"
+            );
+
+            handLandmarker = await HandLandmarker.create(vision, {
+                baseOptions: {
+                    modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+                    delegate: "GPU"
+                },
+                runningMode: "VIDEO",
+                numHands: 2
+            });
+
+            videoElement = document.getElementById('webcam');
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } })
+                    .then((stream) => {
+                        videoElement.srcObject = stream;
+                        videoElement.addEventListener("loadeddata", () => {
+                            videoElement.play();
+                            initThree();
+                            predictWebcam();
+                        });
+                    })
+                    .catch(err => {
+                        console.error("无法访问摄像头: ", err);
+                        initThree(); // 即使没有摄像头也初始化 Three.js
+                    });
+            } else {
+                 console.warn("浏览器不支持 getUserMedia。将仅展示自动效果。");
+                 initThree();
+            }
+        }
+
+        function predictWebcam() {
+            if (!handLandmarker || !videoElement || videoElement.readyState !== 4) {
+                 window.requestAnimationFrame(predictWebcam);
+                 return;
+            }
+
+            let nowInMs = performance.now();
+            if (lastVideoTime !== videoElement.currentTime) {
+                lastVideoTime = videoElement.currentTime;
+                const results = handLandmarker.detectForVideo(videoElement, nowInMs);
+                processHandResults(results);
+            }
+            window.requestAnimationFrame(predictWebcam);
+        }
+
+        function processHandResults(results) {
+            const hands = results.landmarks;
+            handDetected = false;
+
+            if (hands && hands.length >= 1) { 
+                handDetected = true;
+                
+                if (hands.length === 2) {
+                    const L_idx = hands[0][8]; 
+                    const R_idx = hands[1][8];
+                    
+                    const L_vec = new THREE.Vector3(L_idx.x, L_idx.y, L_idx.z);
+                    const R_vec = new THREE.Vector3(R_idx.x, R_idx.y, R_idx.z);
+
+                    const distance = L_vec.distanceTo(R_vec); 
+                    const minD = 0.1; 
+                    const maxD = 1.0; 
+                    handDistance = THREE.MathUtils.smoothstep(
+                        (distance - minD) / (maxD - minD), 0.0, 1.0
+                    );
+                    
+                    const center_x = (L_idx.x + R_idx.x) / 2;
+                    handMovementX = center_x - 0.5;
+                } else { 
+                    handDistance = 0; 
+                    const hand_idx = hands[0][8];
+                    handMovementX = hand_idx.x - 0.5;
+                }
+                
+            } else {
+                handDistance = 0; 
+                handMovementX = 0;
+            }
+        }
+        
+        // --- 音频处理函数 ---
+        
+        async function initAudio() {
+            try {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                audioGainNode = audioContext.createGain();
+                audioGainNode.gain.value = CONFIG.audioVolume;
+                audioGainNode.connect(audioContext.destination);
+            } catch (e) {
+                console.warn("Web Audio API 不可用:", e);
+                // 禁用音频相关 UI
+                const gui = window.gui;
+                if (gui) {
+                    const audioFolder = gui.folders.find(f => f.title === '🎵 音频控制');
+                    if (audioFolder) audioFolder.disable();
+                }
+            }
+        }
+        
+        function toggleAudio() {
+            if (!audioContext) return;
+
+            if (CONFIG.isAudioPlaying) {
+                if (audioSource) {
+                    audioSource.stop();
+                    audioSource.disconnect();
+                    audioSource = null;
+                }
+                CONFIG.isAudioPlaying = false;
+            } else {
+                if (audioBuffer) {
+                    playAudioBuffer();
+                    CONFIG.isAudioPlaying = true;
+                } else if (CONFIG.audioURL) {
+                    loadAndPlayAudio(CONFIG.audioURL);
+                } else {
+                     alert("请先上传音频文件！");
+                }
+            }
+            updateAudioButtonText();
+        }
+
+        function playAudioBuffer() {
+            if (!audioContext || !audioBuffer) return;
+            audioSource = audioContext.createBufferSource();
+            audioSource.buffer = audioBuffer;
+            audioSource.loop = true;
+            audioSource.connect(audioGainNode);
+            audioSource.start(0);
+        }
+
+        async function loadAndPlayAudio(url) {
+            try {
+                if (audioContext.state === 'suspended') {
+                    await audioContext.resume();
+                }
+                const response = await fetch(url);
+                const arrayBuffer = await response.arrayBuffer();
+                audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+                playAudioBuffer();
+                CONFIG.isAudioPlaying = true;
+            } catch (error) {
+                console.error("加载或解码音频失败:", error);
+                CONFIG.isAudioPlaying = false;
+            } finally {
+                updateAudioButtonText();
+            }
+        }
+
+        function updateAudioButtonText() {
+            const gui = window.gui;
+            if (gui) {
+                const audioFolder = gui.folders.find(f => f.title === '🎵 音频控制');
+                if (audioFolder) {
+                    const playPauseController = audioFolder.controllers.find(c => c.property === 'audioPlayPause');
+                    if (playPauseController) {
+                        playPauseController.name(CONFIG.isAudioPlaying ? '⏸️ 停止音乐' : '▶️ 播放音乐');
+                    }
+                }
+            }
+        }
+        
+        // --- UI (lil-GUI) 初始化 ---
+
+        function initGUI() {
+            const gui = new GUI({ title: '🎄 粒子系统控制面板' });
+            window.gui = gui; 
+
+            // 1. 模型选择
+            gui.add(CONFIG, 'modelShape', {
+                '圣诞树 (Cone)': 'christmasTree', 
+                '球体 (Sphere)': 'sphere', 
+                '爱心 (Heart)': 'heart', 
+                '土星 (Saturn)': 'saturn',
+                '烟花 (Fireworks)': 'fireworks',
+                '花朵 (Flower)': 'flower',
+                '树叶 (Leaf)': 'leaf',
+                '礼物 (Gift)': 'gift',
+                '佛像 (Buddha)': 'buddha'
+            }).name('形状模型').onChange((value) => {
+                createMainParticles(value);
+            });
+            
+            // 2. 颜色选择器
+            gui.addColor(CONFIG, 'particleColor').name('主粒子颜色').onChange((value) => {
+                if (mainMaterial) mainMaterial.color.set(value);
+            });
+            gui.addColor(CONFIG, 'backgroundParticleColor').name('背景粒子颜色').onChange((value) => {
+                if (bgMaterial) bgMaterial.color.set(value);
+            });
+            
+            // 3. 粒子大小
+            gui.add(CONFIG, 'particleSize', 0.01, 0.5).name('主粒子大小').onChange((value) => {
+                if (mainMaterial) {
+                    mainMaterial.size = value;
+                    mainMaterial.needsUpdate = true;
+                }
+            });
+            gui.add(CONFIG, 'backgroundParticleSize', 0.01, 0.2).name('背景粒子大小').onChange((value) => {
+                if (bgMaterial) {
+                    bgMaterial.size = value;
+                    bgMaterial.needsUpdate = true;
+                }
+            });
+
+
+            // 4. 用户上传功能
+            const uploadFolder = gui.addFolder('⬆️ 资源上传');
+            uploadFolder.add(CONFIG, 'uploadPhoto').name('🖼️ 上传照片模型');
+            uploadFolder.add(CONFIG, 'uploadAudio').name('🎵 上传背景音乐');
+
+            // 5. 音频控制
+            const audioFolder = gui.addFolder('🎵 音频控制');
+            audioFolder.add(CONFIG, 'audioPlayPause').name(CONFIG.isAudioPlaying ? '⏸️ 停止音乐' : '▶️ 播放音乐');
+            audioFolder.add(CONFIG, 'audioVolume', 0, 1).name('音量').onChange((value) => {
+                if (audioGainNode) audioGainNode.gain.value = value;
+            });
+
+            // 6. 全屏控制
+            gui.add(CONFIG, 'fullscreen').name('🌐 全屏显示 (F11)');
+            
+            createFileInputs();
+        }
+        
+        function createFileInputs() {
+            // 注意：照片上传到粒子模型的转换是复杂的，这里只提供了触发机制
+            const photoInput = document.createElement('input');
+            photoInput.type = 'file';
+            photoInput.id = 'photo-upload';
+            photoInput.accept = 'image/*';
+            document.body.appendChild(photoInput);
+            
+            photoInput.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    alert(`已接收照片: ${file.name}。 提示: 照片转粒子模型的复杂逻辑需独立实现 (读取像素、生成点云)。`);
+                    // TODO: 实现图片像素到粒子位置的逻辑
+                }
+            });
+
+            // 音频上传
+            const audioInput = document.createElement('input');
+            audioInput.type = 'file';
+            audioInput.id = 'audio-upload';
+            audioInput.accept = 'audio/*';
+            document.body.appendChild(audioInput);
+
+            audioInput.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    if (CONFIG.isAudioPlaying) toggleAudio();
+
+                    const fileURL = URL.createObjectURL(file);
+                    CONFIG.audioURL = fileURL;
+                    loadAndPlayAudio(fileURL).then(() => {
+                        updateAudioButtonText();
+                    });
+                }
+            });
+        }
+
+        // --- 实用工具函数 ---
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function enterFullscreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(err => {
+                    alert(`全屏失败: ${err.message}`);
+                });
+            } else {
+                document.exitFullscreen();
+            }
+        }
+
+        // --- 启动程序 ---
+        
+        document.addEventListener('DOMContentLoaded', () => {
+            initAudio(); 
+            initGUI(); 
+            initMediaPipe(); 
+        });
+
+    </script>
+</body>
+</html>
