@@ -92,8 +92,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.js"></script>
 
     <script type="module">
-        import * as THREE from 'three';
-        import { GUI } from 'lil-gui';
+        // 修正：THREE 和 GUI 通过 <script> 标签作为全局变量加载，不需在这里导入。
         import { FilesetResolver, HandLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0';
 
         // --- 全局配置与状态 ---
@@ -133,6 +132,7 @@
         // --- 3D 初始化函数 ---
 
         function initThree() {
+            // 使用全局的 THREE
             scene = new THREE.Scene();
             scene.fog = new THREE.FogExp2(0x00000a, 0.03);
 
@@ -183,7 +183,7 @@
                         y = (13 * Math.cos(t_heart) - 5 * Math.cos(2 * t_heart) - 2 * Math.cos(3 * t_heart) - Math.cos(4 * t_heart)) * 0.15;
                         z = (Math.random() - 0.5) * 0.5; 
                         break;
-                    default: // Placeholder for other shapes
+                    default:
                         x = (Math.random() - 0.5) * 5;
                         y = (Math.random() - 0.5) * 5;
                         z = (Math.random() - 0.5) * 5;
@@ -250,7 +250,7 @@
             backgroundParticles = new THREE.Points(bgGeometry, bgMaterial);
             scene.add(backgroundParticles);
         }
-        
+
         // --- 动画与交互循环 ---
 
         function animate() {
@@ -264,7 +264,7 @@
             if (mainParticles) {
                 // 1. 手势控制缩放/扩散
                 const targetScale = 0.5 + handDistance * 1.5;
-                mainParticles.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.1);
+                mainParticles.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.1); // 使用全局 THREE
 
                 // 2. 旋转控制
                 let rotationY = CONFIG.autoRotationSpeed;
@@ -311,7 +311,7 @@
                     })
                     .catch(err => {
                         console.error("无法访问摄像头: ", err);
-                        initThree(); // 即使没有摄像头也初始化 Three.js
+                        initThree(); 
                     });
             } else {
                  console.warn("浏览器不支持 getUserMedia。将仅展示自动效果。");
@@ -345,8 +345,8 @@
                     const L_idx = hands[0][8]; 
                     const R_idx = hands[1][8];
                     
-                    const L_vec = new THREE.Vector3(L_idx.x, L_idx.y, L_idx.z);
-                    const R_vec = new THREE.Vector3(R_idx.x, R_idx.y, R_idx.z);
+                    const L_vec = new THREE.Vector3(L_idx.x, L_idx.y, L_idx.z); // 使用全局 THREE
+                    const R_vec = new THREE.Vector3(R_idx.x, R_idx.y, R_idx.z); // 使用全局 THREE
 
                     const distance = L_vec.distanceTo(R_vec); 
                     const minD = 0.1; 
@@ -368,9 +368,9 @@
                 handMovementX = 0;
             }
         }
-        
+
         // --- 音频处理函数 ---
-        
+
         async function initAudio() {
             try {
                 audioContext = new (window.AudioContext || window.webkitAudioContext)();
@@ -380,6 +380,7 @@
             } catch (e) {
                 console.warn("Web Audio API 不可用:", e);
                 // 禁用音频相关 UI
+                // GUI 是全局变量
                 const gui = window.gui;
                 if (gui) {
                     const audioFolder = gui.folders.find(f => f.title === '🎵 音频控制');
@@ -387,7 +388,7 @@
                 }
             }
         }
-        
+
         function toggleAudio() {
             if (!audioContext) return;
 
@@ -450,10 +451,11 @@
                 }
             }
         }
-        
+
         // --- UI (lil-GUI) 初始化 ---
 
         function initGUI() {
+            // 使用全局的 GUI
             const gui = new GUI({ title: '🎄 粒子系统控制面板' });
             window.gui = gui; 
 
@@ -512,9 +514,8 @@
             
             createFileInputs();
         }
-        
+
         function createFileInputs() {
-            // 注意：照片上传到粒子模型的转换是复杂的，这里只提供了触发机制
             const photoInput = document.createElement('input');
             photoInput.type = 'file';
             photoInput.id = 'photo-upload';
@@ -525,11 +526,9 @@
                 const file = e.target.files[0];
                 if (file) {
                     alert(`已接收照片: ${file.name}。 提示: 照片转粒子模型的复杂逻辑需独立实现 (读取像素、生成点云)。`);
-                    // TODO: 实现图片像素到粒子位置的逻辑
                 }
             });
 
-            // 音频上传
             const audioInput = document.createElement('input');
             audioInput.type = 'file';
             audioInput.id = 'audio-upload';
@@ -569,7 +568,7 @@
         }
 
         // --- 启动程序 ---
-        
+
         document.addEventListener('DOMContentLoaded', () => {
             initAudio(); 
             initGUI(); 
